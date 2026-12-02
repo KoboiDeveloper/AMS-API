@@ -106,7 +106,7 @@ BEGIN
                 a.ID_Store,
                 CONVERT(varchar(10), a.Tanggal_Transaksi, 23) AS TANGGAL_TRANSAKSI,
                 CASE
-                    WHEN a.ID_Store = '07e' THEN ISNULL(MAX(mp.TOTALAR), 0)
+                    WHEN UPPER(a.ID_Store) = '07E' THEN ISNULL(MAX(mp.TOTALAR), 0)
                     ELSE SUM(CASE WHEN c.TIPE_BAYAR = 'CASH' THEN c.BAYAR ELSE 0 END)
                        + SUM(CASE WHEN c.TIPE_BAYAR = 'Change' THEN c.BAYAR ELSE 0 END)
                 END AS CASH,
@@ -128,19 +128,18 @@ BEGIN
             INNER JOIN pos_server.dbo.DT_Store AS ds WITH (NOLOCK)
                 ON ds.Store_ID = a.ID_Store
             LEFT JOIN pos_server.dbo.MARKETPLACE_AR AS mp WITH (NOLOCK)
-                ON mp.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER AND a.ID_Store = '07e'
+                ON mp.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER AND UPPER(a.ID_Store) = '07E'
             WHERE a.Status_Transaksi = 1
               AND a.Tanggal_Transaksi >= @from AND a.Tanggal_Transaksi < @toX
               AND (@brand_id = 'ALL' OR ds.Store_Brand_ID = @brand_id)
               AND (@store_id = 'ALL' OR a.ID_Store = @store_id)
               AND (@scoped = 0 OR EXISTS (SELECT 1 FROM #sc sc WHERE sc.store = a.ID_Store COLLATE Latin1_General_CI_AS))
+              /* marketplace 01E–11E (termasuk 07E) TIDAK masuk exclusion */
               AND (
                     @store_id <> 'ALL'
                  OR a.ID_Store NOT IN (
                         '000-RC','01C','02C','7777','888','999-RC','DEMO888','TST1','000-RIF','999-RIF','RIF888','RC888',
-                        /* include marketplace 01e–06E,08E–11E */
                         '000-RM','999-RM','RM888','RQ888','777','dc000','dc111','dc222',
-                        /* include marketplace 01e–11E (incl. 07E) */
                         'dc888','dc999','01D','01K','01L','01M','02D','03D','04D','05D','06D','07D','08D','09D','10D',
                         '11D','888-RC','888-RIF','888-RM','ART000','ART111','ART999','BZR01','DS000','GA000','GA999',
                         'MS001','MS002','RC01K','WOL01E','WOL02E','WOL03E','WOL04E','WOL06E'

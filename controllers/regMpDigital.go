@@ -1072,4 +1072,10 @@ func RegisterDigitalSalesRoutes(r *mux.Router) {
 	r.HandleFunc("/dgs/mp/retur/item", DgsReturGetHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/retur/image-link", DgsReturImageLinkHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/retur/confirm", DgsReturConfirmHandler()).Methods("POST")
+	// Shopee Open API (Seller Center proxy)
+	r.HandleFunc("/dgs/mp/shopee/token-status", DgsShopeeTokenStatusHandler()).Methods("GET")
+	r.HandleFunc("/dgs/mp/shopee/orders", DgsShopeeOrdersHandler()).Methods("GET")
+	r.HandleFunc("/dgs/mp/shopee/returns", DgsShopeeReturnsHandler()).Methods("GET")
+	r.HandleFunc("/dgs/mp/shopee/escrow", DgsShopeeEscrowHandler()).Methods("GET")
+	r.HandleFunc("/dgs/mp/shopee/items", DgsShopeeItemsHandler()).Methods("GET")
 }

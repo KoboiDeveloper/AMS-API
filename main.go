@@ -4,6 +4,7 @@ import (
 	"GOamsAPI/controllers"
 	"GOamsAPI/database"
 	"GOamsAPI/middleware"
+	"GOamsAPI/shopee"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -40,6 +41,13 @@ type Config struct {
 			Queue string `mapstructure:"queue"`
 		} `mapstructure:"online_sales"`
 	} `mapstructure:"rabbitmq"`
+
+	Shopee struct {
+		PartnerID  int    `mapstructure:"partner_id"`
+		PartnerKey string `mapstructure:"partner_key"`
+		Host       string `mapstructure:"host"`
+		ShopID     int    `mapstructure:"shop_id"`
+	} `mapstructure:"shopee"`
 }
 
 var AppConfig *Config
@@ -69,6 +77,9 @@ func LoadAppConfig() (*Config, error) {
 	if u := strings.TrimSpace(os.Getenv("REDIS_URL")); u != "" {
 		config.Redis.URL = u
 		log.Println("Redis URL: using REDIS_URL from environment")
+	}
+	if k := strings.TrimSpace(os.Getenv("SHOPEE_PARTNER_KEY")); k != "" {
+		config.Shopee.PartnerKey = k
 	}
 
 	return &config, nil
@@ -256,6 +267,12 @@ func main() {
 		logrus.Fatal("Gagal memuat konfigurasi:", err)
 	}
 	AppConfig = config
+	shopee.Init(shopee.Config{
+		PartnerID:  AppConfig.Shopee.PartnerID,
+		PartnerKey: AppConfig.Shopee.PartnerKey,
+		Host:       AppConfig.Shopee.Host,
+		ShopID:     AppConfig.Shopee.ShopID,
+	})
 
 	// Menghubungkan ke Database
 	database.Connect(AppConfig.ConnectionString)
@@ -1007,6 +1024,7 @@ func RegisterRegionalRoutes(router *mux.Router) {
 	controllers.RegisterRegionalEntityRoutes(reg, "rpt/sales/promosi", "rpt_promosi", false)
 	controllers.RegisterRegionalEntityRoutes(reg, "rpt/sales/asbc-qty", "rpt_asbc_qty", false)
 	controllers.RegisterRegionalEntityRoutes(reg, "rpt/sales/koleksi", "rpt_koleksi", false)
+	controllers.RegisterRegionalEntityRoutes(reg, "rpt/sales/sales-konsinyasi", "rpt_sales_konsinyasi", false)
 	controllers.RegisterRegionalEntityRoutes(reg, "rpt/sales/sales-manpower", "rpt_sales_manpower", false)
 	controllers.RegisterRegionalEntityRoutes(reg, "rpt/inv/tr-st-in", "rpt_tr_st_in", false)
 	// Drill-down modal (parity Rpt_Tr_St_In_Detail.aspx) — GET /regional/rpt/inv/tr-st-in/{id}/detail
