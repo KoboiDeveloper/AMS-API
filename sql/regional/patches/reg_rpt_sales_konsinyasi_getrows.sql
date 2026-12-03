@@ -71,12 +71,13 @@ BEGIN
             SET @to = @swap;
         END;
 
-        DECLARE @brand varchar(20) = UPPER(LTRIM(RTRIM(ISNULL(COALESCE(NULLIF(@p_id_brand, ''), @p_brand), ''))));
-        IF @brand NOT IN ('YORS', 'CRUSITA')
+        DECLARE @brand varchar(20) = UPPER(LTRIM(RTRIM(ISNULL(COALESCE(NULLIF(@p_id_brand, ''), @p_brand), 'ALL'))));
+        IF @brand IN ('', '0', 'ALL') SET @brand = 'ALL';
+        IF @brand NOT IN ('ALL', 'YORS', 'CRUSITA')
         BEGIN
             SET @bitparam = (
                 SELECT '4002500' AS responseCode,
-                       'Brand harus YORS atau CRUSITA' AS responseMessage
+                       'Brand harus ALL, YORS, atau CRUSITA' AS responseMessage
                 FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
             );
             RETURN;
@@ -105,6 +106,7 @@ BEGIN
                              LEFT(a.ID_TR_SALES_HEADER, 6) + RIGHT(a.ID_TR_SALES_HEADER, 6) AS BillCode,
                              CONVERT(varchar(19), a.Tanggal_Transaksi, 120) AS Tanggal_Transaksi,
                              a.ID_Store AS ID_STORE,
+                             c.BRAND,
                              c.PLU,
                              c.ARTICLE,
                              c.DESKRIPSI,
@@ -114,14 +116,17 @@ BEGIN
                            ON b.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
                        INNER JOIN (
                            SELECT PLU,
+                                  BRAND,
                                   MAX(ARTICLE) AS ARTICLE,
                                   MAX(DESKRIPSI) AS DESKRIPSI
                            FROM pos_server.dbo.DT_PLU WITH (NOLOCK)
-                           WHERE BRAND = @brand
-                           GROUP BY PLU
+                           WHERE BRAND IN ('YORS', 'CRUSITA')
+                             AND (@brand = 'ALL' OR BRAND = @brand)
+                           GROUP BY PLU, BRAND
                        ) AS c ON c.PLU = b.PLU
                        WHERE a.Tanggal_Transaksi >= @from
                          AND a.Tanggal_Transaksi < DATEADD(DAY, 1, @to)
+                         AND a.ID_Store <> '7777'
                          AND (@store = 'ALL' OR a.ID_Store = @store)
                        ORDER BY a.Tanggal_Transaksi DESC, a.ID_Store, LEFT(a.ID_TR_SALES_HEADER, 6) + RIGHT(a.ID_TR_SALES_HEADER, 6)
                        FOR JSON PATH
