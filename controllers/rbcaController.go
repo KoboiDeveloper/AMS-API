@@ -174,6 +174,7 @@ type rbcaClaims struct {
 	AuthUserID int64  `json:"authUserId,omitempty"`
 	Username   string `json:"username"`
 	Nik        string `json:"nik,omitempty"`
+	Email      string `json:"email,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -267,11 +268,13 @@ func attachRbcaLoginToken(jsonResult, username string) (string, error) {
 	}
 
 	identityUsername, nik, authUserID := extractRbcaLoginIdentity(result, username)
+	email := lookupRbcaAuthEmail(context.Background(), identityUsername, nik)
 	expirationTime := time.Now().Add(14 * 24 * time.Hour)
 	claims := &rbcaClaims{
 		AuthUserID: authUserID,
 		Username:   identityUsername,
 		Nik:        nik,
+		Email:      email,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(expirationTime),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -286,10 +289,37 @@ func attachRbcaLoginToken(jsonResult, username string) (string, error) {
 
 	if data, ok := result["data"].(map[string]interface{}); ok {
 		data["token"] = tokenString
+		if email != "" {
+			data["email"] = email
+		}
 		result["data"] = data
 	}
 
 	return marshalRbcaJSON(result), nil
+}
+
+func lookupRbcaAuthEmail(ctx context.Context, username, nik string) string {
+	username = strings.TrimSpace(username)
+	nik = strings.TrimSpace(nik)
+	if username == "" && nik == "" {
+		return ""
+	}
+
+	var email sql.NullString
+	err := database.RbcaInstance.QueryRowContext(ctx, `
+		SELECT TOP 1 email
+		FROM dbo.RBAC_AuthUser
+		WHERE (@p_nik <> '' AND nik = @p_nik)
+		   OR (@p_username <> '' AND username = @p_username)
+		ORDER BY CASE WHEN @p_nik <> '' AND nik = @p_nik THEN 0 ELSE 1 END
+	`,
+		sql.Named("p_nik", nik),
+		sql.Named("p_username", username),
+	).Scan(&email)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(email.String)
 }
 
 func pingDatabase(ctx context.Context) error {
