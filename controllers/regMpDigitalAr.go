@@ -106,6 +106,7 @@ type dgsArSaveReq struct {
 	BiayaTransaksi     float64        `json:"biaya_transaksi"`
 	BiayaProsesPesanan float64        `json:"biaya_proses_pesanan"`
 	KomisiDinamis      float64        `json:"komisi_dinamis"`
+	Pph22              float64        `json:"pph22"`
 	CheckDpp           bool           `json:"check_dpp"`
 	CheckPpn           bool           `json:"check_ppn"`
 	Items              []dgsArItemReq `json:"items"`
@@ -187,7 +188,7 @@ func DgsArSaveHandler() http.HandlerFunc {
 			return
 		}
 		if !dgsMoneyOK(req.Ongkir, req.PaymentGateway, req.BiayaLayanan, req.Premi, req.BiayaProgram,
-			req.KomisiAffiliate, req.BiayaTransaksi, req.BiayaProsesPesanan, req.KomisiDinamis) {
+			req.KomisiAffiliate, req.BiayaTransaksi, req.BiayaProsesPesanan, req.KomisiDinamis, req.Pph22) {
 			dgsBad(w, "nilai biaya tidak valid")
 			return
 		}
@@ -290,25 +291,25 @@ func DgsArSaveHandler() http.HandlerFunc {
 				@p_id_tr_sales_header=@id, @p_no_order=@no, @p_nomor_resi=@resi, @p_tgl_po=@po, @p_tgl_kirim=@kirim, @p_tgl_sampai=@sampai,
 				@p_ongkir=@ongkir, @p_tipe_ongkir=@tipe, @p_payment_gateway=@pg, @p_check_dpp=@dpp, @p_check_ppn=@ppn,
 				@p_biaya_layanan=@bl, @p_premi=@premi, @p_biaya_program=@bp, @p_komisi_affiliate=@ka, @p_biaya_transaksi=@bt,
-				@p_biaya_proses_pesanan=@bpp, @p_komisi_dinamis=@kd`,
+				@p_biaya_proses_pesanan=@bpp, @p_komisi_dinamis=@kd, @p_pph22=@pph`,
 				sql.Named("id", req.IDTrSalesHeader), sql.Named("no", req.NoOrder), sql.Named("resi", req.NomorResi),
 				sql.Named("po", tglPo), sql.Named("kirim", tglKirim), sql.Named("sampai", tglSampai),
 				sql.Named("ongkir", req.Ongkir), sql.Named("tipe", req.TipeOngkir), sql.Named("pg", req.PaymentGateway),
 				sql.Named("dpp", chkDpp), sql.Named("ppn", chkPpn), sql.Named("bl", req.BiayaLayanan), sql.Named("premi", req.Premi),
 				sql.Named("bp", req.BiayaProgram), sql.Named("ka", req.KomisiAffiliate), sql.Named("bt", req.BiayaTransaksi),
-				sql.Named("bpp", req.BiayaProsesPesanan), sql.Named("kd", req.KomisiDinamis))
+				sql.Named("bpp", req.BiayaProsesPesanan), sql.Named("kd", req.KomisiDinamis), sql.Named("pph", req.Pph22))
 		} else {
 			_, e = tx.ExecContext(ctx, `EXEC pos_server.dbo.xsp_ar_marketplace_lookup_insert
 				@p_id_tr_sales_header=@id, @p_marketplace_id=@mp, @p_no_order=@no, @p_nomor_resi=@resi, @p_tgl_po=@po, @p_tgl_kirim=@kirim,
 				@p_tgl_sampai=@sampai, @p_ongkir=@ongkir, @p_tipe_ongkir=@tipe, @p_payment_gateway=@pg, @p_biaya_layanan=@bl,
 				@p_premi=@premi, @p_biaya_program=@bp, @p_komisi_affiliate=@ka, @p_biaya_transaksi=@bt,
-				@p_biaya_proses_pesanan=@bpp, @p_komisi_dinamis=@kd`,
+				@p_biaya_proses_pesanan=@bpp, @p_komisi_dinamis=@kd, @p_pph22=@pph`,
 				sql.Named("id", req.IDTrSalesHeader), sql.Named("mp", mp), sql.Named("no", req.NoOrder), sql.Named("resi", req.NomorResi),
 				sql.Named("po", tglPo), sql.Named("kirim", tglKirim), sql.Named("sampai", tglSampai),
 				sql.Named("ongkir", req.Ongkir), sql.Named("tipe", req.TipeOngkir), sql.Named("pg", req.PaymentGateway),
 				sql.Named("bl", req.BiayaLayanan), sql.Named("premi", req.Premi), sql.Named("bp", req.BiayaProgram),
 				sql.Named("ka", req.KomisiAffiliate), sql.Named("bt", req.BiayaTransaksi),
-				sql.Named("bpp", req.BiayaProsesPesanan), sql.Named("kd", req.KomisiDinamis))
+				sql.Named("bpp", req.BiayaProsesPesanan), sql.Named("kd", req.KomisiDinamis), sql.Named("pph", req.Pph22))
 		}
 		if e != nil {
 			dgsSQLErr(w, "ar save lookup sp", e)
@@ -385,8 +386,9 @@ func dgsArTemplateSets(ctx context.Context, inv []string) (ar, detail []map[stri
 			a.TIPE_ONGKIR, CAST(ISNULL(a.ONGKIR,0) AS float) AS NILAI_ONGKIR, CAST(ISNULL(a.PAYMENT_GATEWAY,0) AS float) AS PAYMENT_GATEWAY,
 			CAST(ISNULL(a.BIAYA_LAYANAN,0) AS float) AS BIAYA_LAYANAN, CAST(ISNULL(a.PREMI,0) AS float) AS PREMI,
 			CAST(ISNULL(a.BIAYA_PROGRAM,0) AS float) AS BIAYA_PROGRAM, CAST(ISNULL(a.KOMISI_AFFILIATE,0) AS float) AS KOMISI_AFFILIATE,
-			CAST(ISNULL(a.BIAYA_TRANSAKSI,0) AS float) AS BIAYA_TRANSAKSI, CAST(ISNULL(a.BIAYA_PROSES_PESANAN,0) AS float) AS BIAYA_PROSES_PESANAN,
-			CAST(ISNULL(a.KOMISI_DINAMIS,0) AS float) AS KOMISI_DINAMIS, CAST(0 AS float) AS TOTAL_AR_PLUS_ONGKIR,
+			CAST(ISNULL(a.BIAYA_TRANSAKSI,0) AS float) AS BIAYA_TRANSAKSI, 			CAST(ISNULL(a.BIAYA_PROSES_PESANAN,0) AS float) AS BIAYA_PROSES_PESANAN,
+			CAST(ISNULL(a.KOMISI_DINAMIS,0) AS float) AS KOMISI_DINAMIS, CAST(ISNULL(a.PPH22,0) AS float) AS PPH22,
+			CAST(0 AS float) AS TOTAL_AR_PLUS_ONGKIR,
 			a.ID_TR_SALES_HEADER, CAST(NULL AS varchar(10)) AS TGL_REALISASI
 		FROM #dgs_inv i
 		INNER JOIN pos_server.dbo.MARKETPLACE_AR a WITH (NOLOCK) ON a.NO_ORDER_KEY = i.invoice
@@ -573,6 +575,7 @@ func DgsArUploadHandler() http.HandlerFunc {
 		type dtRow struct {
 			inv, resi, tipe, hid     string
 			po, kirim, sampai, reali interface{}
+			pph22                    float64
 			n                        [10]float64 // ongkir, pg, layanan, premi, program, affiliate, transaksi, proses, dinamis, total
 		}
 		dtKeys := []string{"NILAI_ONGKIR", "PAYMENT_GATEWAY", "BIAYA_LAYANAN", "PREMI", "BIAYA_PROGRAM", "KOMISI_AFFILIATE", "BIAYA_TRANSAKSI", "BIAYA_PROSES_PESANAN", "KOMISI_DINAMIS", "TOTAL_AR_PLUS_ONGKIR"}
@@ -612,6 +615,10 @@ func DgsArUploadHandler() http.HandlerFunc {
 					return
 				}
 				d.n[k] = v
+			}
+			if d.pph22, err = dgsNum(m, "PPH22"); err != nil || !dgsMoneyOK(d.pph22) {
+				dgsBad(w, fmt.Sprintf("sheet DETAIL baris %d: kolom PPH22 tidak valid", i+2))
+				return
 			}
 			dtRows = append(dtRows, d)
 		}
@@ -727,6 +734,14 @@ func DgsArUploadHandler() http.HandlerFunc {
 		if _, err := db.ExecContext(ctx, `EXEC pos_server.dbo.xsp_export_ar_market_place_`+store); err != nil {
 			dgsSQLErr(w, "upload export sp", err)
 			return
+		}
+		for _, d := range dtRows {
+			if _, err := db.ExecContext(ctx, `
+				UPDATE pos_server.dbo.MARKETPLACE_AR SET PPH22 = @p WHERE ID_TR_SALES_HEADER = @id`,
+				sql.Named("p", d.pph22), sql.Named("id", d.hid)); err != nil {
+				dgsSQLErr(w, "upload pph22", err)
+				return
+			}
 		}
 		dgsAudit(r, nik, "AR_UPLOAD_"+store, store, map[string]interface{}{"ar_rows": len(arRows), "detail_rows": len(dtRows)})
 		dgsOK(w, map[string]interface{}{"ar_rows": len(arRows), "detail_rows": len(dtRows)}, nil)
