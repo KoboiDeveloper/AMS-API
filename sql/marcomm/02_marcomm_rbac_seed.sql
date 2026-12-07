@@ -70,6 +70,7 @@ INSERT INTO @mods (module_code, module_name, parent_module_code, endpoint_path, 
     ('MAR_RPT_GIFT',   'Gift',                    'MAR_REPORT', '/admin/marcomm/report/gift',             10),
     ('MAR_RPT_REDEEM', 'Redemption',              'MAR_REPORT', '/admin/marcomm/report/redemption',       20),
     ('MAR_RPT_BDAY',   'Birthday Voucher',        'MAR_REPORT', '/admin/marcomm/report/birthday-voucher', 30),
+    ('MAR_RPT_NEWMBR', 'Voucher New Member',      'MAR_REPORT', '/admin/marcomm/report/voucher-new-member', 40),
 
     /* MASTER */
     ('MAR_MST_POINT',    'Point Register',        'MAR_MASTER', '/admin/marcomm/master/point-register',     10),

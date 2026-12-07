@@ -1126,6 +1126,7 @@ func RegisterMarcommRoutes(router *mux.Router) {
 	mc.HandleFunc("/marcomm/report/gift/{id}/detail", controllers.MarcommReportGiftDetail).Methods("GET")
 	mc.HandleFunc("/marcomm/report/redemption", controllers.MarcommReportRedemption).Methods("GET")
 	mc.HandleFunc("/marcomm/report/birthday-voucher", controllers.MarcommReportBirthdayVoucher).Methods("GET")
+	mc.HandleFunc("/marcomm/report/voucher-new-member", controllers.MarcommReportVoucherNewMember).Methods("GET")
 
 	// Member CMS
 	mc.HandleFunc("/marcomm/member/transactions", controllers.MarcommMemberTransactions).Methods("GET")

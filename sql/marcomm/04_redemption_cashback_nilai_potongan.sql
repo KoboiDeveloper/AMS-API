@@ -1,0 +1,18 @@
+/* Report Redemption, cabang CASHBACK: kolom NILAI_POTONGAN setelah Point. */
+DECLARE @def nvarchar(max) = OBJECT_DEFINITION(OBJECT_ID(N'dbo.XSP_APP_MEMBER_REEDEMPTION_REPORT'));
+IF @def IS NULL
+BEGIN
+    RAISERROR('XSP_APP_MEMBER_REEDEMPTION_REPORT tidak ditemukan', 16, 1);
+    RETURN;
+END
+IF CHARINDEX('A.NILAI_POTONGAN', @def) > 0
+    RETURN;
+
+SET @def = REPLACE(@def, 'CREATE PROCEDURE', 'ALTER PROCEDURE');
+SET @def = REPLACE(@def, ',0 AS TOTAL_POINT', ',0 AS TOTAL_POINT' + CHAR(13) + CHAR(10) + ', A.NILAI_POTONGAN');
+IF CHARINDEX('A.NILAI_POTONGAN', @def) = 0
+BEGIN
+    RAISERROR('pola TOTAL_POINT cashback tidak ketemu', 16, 1);
+    RETURN;
+END
+EXEC sp_executesql @def;
