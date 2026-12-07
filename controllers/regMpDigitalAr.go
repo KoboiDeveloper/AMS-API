@@ -330,6 +330,89 @@ func DgsArSaveHandler() http.HandlerFunc {
 // muxVar avoids importing mux twice in this file's signature list.
 func muxVar(r *http.Request, key string) string { return mux.Vars(r)[key] }
 
+// dgsArTemplateSets loads AR + DETAIL for an invoice list on one connection.
+// Invoices go into #dgs_inv (same collation as NO_ORDER) so the lookup can seek
+// IX_MARKETPLACE_AR_NO_ORDER instead of scanning the table under a 60s deadline.
+func dgsArTemplateSets(ctx context.Context, inv []string) (ar, detail []map[string]interface{}, err error) {
+	c, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	conn, err := database.RbcaInstance.Conn(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer conn.Close()
+
+	if _, err = conn.ExecContext(c, `
+		CREATE TABLE #dgs_inv (
+			invoice varchar(64) COLLATE SQL_Latin1_General_CP1_CI_AS NOT NULL PRIMARY KEY
+		)`); err != nil {
+		return nil, nil, err
+	}
+	const chunk = 400
+	for start := 0; start < len(inv); start += chunk {
+		end := start + chunk
+		if end > len(inv) {
+			end = len(inv)
+		}
+		part := inv[start:end]
+		ph := make([]string, len(part))
+		args := make([]interface{}, len(part))
+		for i, s := range part {
+			ph[i] = fmt.Sprintf("(@p%d)", i)
+			args[i] = sql.Named(fmt.Sprintf("p%d", i), s)
+		}
+		q := `INSERT INTO #dgs_inv (invoice) SELECT DISTINCT CAST(v.invoice AS varchar(64)) COLLATE SQL_Latin1_General_CP1_CI_AS FROM (VALUES ` + strings.Join(ph, ",") + `) v(invoice)`
+		if _, err = conn.ExecContext(c, q, args...); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	arSQL := `
+		SELECT '' AS ACTION, a.MARKETPLACE_ID AS MARKETPLACE, b.ID_TR_SALES_DETAIL, UPPER(a.NO_ORDER) AS NO_INVOICE, c.PLU, b.DEKSRIPSI, b.QTY,
+			CAST(ISNULL(c.Harga_Jual,0) AS float) AS [PRICE POS], CAST(ISNULL(b.HARGA_JUAL,0) AS float) AS [PRICE MP],
+			CAST(ISNULL(b.DISKON,0) AS float) AS DISKON, CAST(ISNULL(b.SUBSIDI,0) AS float) AS SUBSIDI,
+			CAST(ISNULL(b.TOTAL_SALES,0) AS float) AS TOTAL_SALES, CAST(ISNULL(b.KOMISI,0) AS float) AS KOMISI_PERSEN,
+			CAST(ISNULL(b.KOMISI_AWAL,0) AS float) AS KOMISI, CAST(ISNULL(b.KOMISI_NILAI,0) AS float) AS DPP_KOMISI,
+			CAST(ISNULL(b.PPN,0) AS float) AS PPN, CAST(ISNULL(b.PPH23,0) AS float) AS PPH23, CAST(ISNULL(b.TOTAL,0) AS float) AS TOTAL
+		FROM #dgs_inv i
+		INNER JOIN pos_server.dbo.MARKETPLACE_AR a WITH (NOLOCK) ON a.NO_ORDER_KEY = i.invoice
+		INNER JOIN pos_server.dbo.MARKETPLACE_AR_DETAIL b WITH (NOLOCK) ON b.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
+		INNER JOIN pos_server.dbo.TR_SALES_DETAIL c WITH (NOLOCK) ON c.ID_TR_SALES_DETAIL = b.ID_TR_SALES_DETAIL
+		ORDER BY UPPER(a.NO_ORDER)`
+	detailSQL := `
+		SELECT a.NO_ORDER AS NO_INVOICE, a.NOMOR_RESI, CONVERT(varchar(10), a.TGL_PO, 23) AS TGL_PO,
+			CONVERT(varchar(10), a.TGL_KIRIM, 23) AS TGL_KIRIM, CONVERT(varchar(10), a.TGL_SAMPAI, 23) AS TGL_SAMPAI,
+			a.TIPE_ONGKIR, CAST(ISNULL(a.ONGKIR,0) AS float) AS NILAI_ONGKIR, CAST(ISNULL(a.PAYMENT_GATEWAY,0) AS float) AS PAYMENT_GATEWAY,
+			CAST(ISNULL(a.BIAYA_LAYANAN,0) AS float) AS BIAYA_LAYANAN, CAST(ISNULL(a.PREMI,0) AS float) AS PREMI,
+			CAST(ISNULL(a.BIAYA_PROGRAM,0) AS float) AS BIAYA_PROGRAM, CAST(ISNULL(a.KOMISI_AFFILIATE,0) AS float) AS KOMISI_AFFILIATE,
+			CAST(ISNULL(a.BIAYA_TRANSAKSI,0) AS float) AS BIAYA_TRANSAKSI, CAST(ISNULL(a.BIAYA_PROSES_PESANAN,0) AS float) AS BIAYA_PROSES_PESANAN,
+			CAST(ISNULL(a.KOMISI_DINAMIS,0) AS float) AS KOMISI_DINAMIS, CAST(0 AS float) AS TOTAL_AR_PLUS_ONGKIR,
+			a.ID_TR_SALES_HEADER, CAST(NULL AS varchar(10)) AS TGL_REALISASI
+		FROM #dgs_inv i
+		INNER JOIN pos_server.dbo.MARKETPLACE_AR a WITH (NOLOCK) ON a.NO_ORDER_KEY = i.invoice
+		ORDER BY UPPER(a.NO_ORDER)`
+
+	rows, err := conn.QueryContext(c, arSQL)
+	if err != nil {
+		return nil, nil, err
+	}
+	ar, err = dgsScanRows(rows)
+	rows.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	rows, err = conn.QueryContext(c, detailSQL)
+	if err != nil {
+		return nil, nil, err
+	}
+	detail, err = dgsScanRows(rows)
+	rows.Close()
+	if err != nil {
+		return nil, nil, err
+	}
+	return ar, detail, nil
+}
+
 // ───────────────────────── AR template ─────────────────────────
 
 type dgsTemplateReq struct {
@@ -367,43 +450,9 @@ func DgsArTemplateHandler() http.HandlerFunc {
 			dgsBad(w, "maksimal 1500 invoice per template")
 			return
 		}
-		ph := make([]string, len(inv))
-		args := make([]interface{}, len(inv))
-		for i, s := range inv {
-			ph[i] = fmt.Sprintf("@i%d", i)
-			args[i] = sql.Named(fmt.Sprintf("i%d", i), s)
-		}
-		in := strings.Join(ph, ",")
-		ar, err := dgsQuery(r.Context(), `
-			SELECT '' AS ACTION, a.MARKETPLACE_ID AS MARKETPLACE, b.ID_TR_SALES_DETAIL, UPPER(a.NO_ORDER) AS NO_INVOICE, c.PLU, b.DEKSRIPSI, b.QTY,
-				CAST(ISNULL(c.Harga_Jual,0) AS float) AS [PRICE POS], CAST(ISNULL(b.HARGA_JUAL,0) AS float) AS [PRICE MP],
-				CAST(ISNULL(b.DISKON,0) AS float) AS DISKON, CAST(ISNULL(b.SUBSIDI,0) AS float) AS SUBSIDI,
-				CAST(ISNULL(b.TOTAL_SALES,0) AS float) AS TOTAL_SALES, CAST(ISNULL(b.KOMISI,0) AS float) AS KOMISI_PERSEN,
-				CAST(ISNULL(b.KOMISI_AWAL,0) AS float) AS KOMISI, CAST(ISNULL(b.KOMISI_NILAI,0) AS float) AS DPP_KOMISI,
-				CAST(ISNULL(b.PPN,0) AS float) AS PPN, CAST(ISNULL(b.PPH23,0) AS float) AS PPH23, CAST(ISNULL(b.TOTAL,0) AS float) AS TOTAL
-			FROM pos_server.dbo.MARKETPLACE_AR a WITH (NOLOCK)
-			INNER JOIN pos_server.dbo.MARKETPLACE_AR_DETAIL b WITH (NOLOCK) ON b.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
-			INNER JOIN pos_server.dbo.TR_SALES_DETAIL c WITH (NOLOCK) ON c.ID_TR_SALES_DETAIL = b.ID_TR_SALES_DETAIL
-			WHERE a.NO_ORDER COLLATE Latin1_General_CI_AS IN (`+in+`)
-			ORDER BY UPPER(a.NO_ORDER)`, args...)
+		ar, detail, err := dgsArTemplateSets(r.Context(), inv)
 		if err != nil {
 			dgsSQLErr(w, "template ar", err)
-			return
-		}
-		detail, err := dgsQuery(r.Context(), `
-			SELECT a.NO_ORDER AS NO_INVOICE, a.NOMOR_RESI, CONVERT(varchar(10), a.TGL_PO, 23) AS TGL_PO,
-				CONVERT(varchar(10), a.TGL_KIRIM, 23) AS TGL_KIRIM, CONVERT(varchar(10), a.TGL_SAMPAI, 23) AS TGL_SAMPAI,
-				a.TIPE_ONGKIR, CAST(ISNULL(a.ONGKIR,0) AS float) AS NILAI_ONGKIR, CAST(ISNULL(a.PAYMENT_GATEWAY,0) AS float) AS PAYMENT_GATEWAY,
-				CAST(ISNULL(a.BIAYA_LAYANAN,0) AS float) AS BIAYA_LAYANAN, CAST(ISNULL(a.PREMI,0) AS float) AS PREMI,
-				CAST(ISNULL(a.BIAYA_PROGRAM,0) AS float) AS BIAYA_PROGRAM, CAST(ISNULL(a.KOMISI_AFFILIATE,0) AS float) AS KOMISI_AFFILIATE,
-				CAST(ISNULL(a.BIAYA_TRANSAKSI,0) AS float) AS BIAYA_TRANSAKSI, CAST(ISNULL(a.BIAYA_PROSES_PESANAN,0) AS float) AS BIAYA_PROSES_PESANAN,
-				CAST(ISNULL(a.KOMISI_DINAMIS,0) AS float) AS KOMISI_DINAMIS, CAST(0 AS float) AS TOTAL_AR_PLUS_ONGKIR,
-				a.ID_TR_SALES_HEADER, CAST(NULL AS varchar(10)) AS TGL_REALISASI
-			FROM pos_server.dbo.MARKETPLACE_AR a WITH (NOLOCK)
-			WHERE a.NO_ORDER COLLATE Latin1_General_CI_AS IN (`+in+`)
-			ORDER BY UPPER(a.NO_ORDER)`, args...)
-		if err != nil {
-			dgsSQLErr(w, "template detail", err)
 			return
 		}
 		dgsAudit(r, nik, "AR_TEMPLATE", fmt.Sprintf("%d invoice", len(inv)), map[string]interface{}{"invoices": len(inv), "ar_rows": len(ar), "detail_rows": len(detail)})
