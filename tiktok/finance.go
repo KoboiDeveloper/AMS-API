@@ -45,9 +45,9 @@ var FinanceExportColumns = []ExportColumn{
 	{Header: "Ongkir penggantian (ditanggung pembeli)", Key: "replacement_shipping_fee_amount"},
 	{Header: "Ongkir penukaran (ditanggung pembeli)", Key: "exchange_shipping_fee_amount"},
 	{Header: "Ongkir yang ditanggung platform", Key: "platform_shipping_fee_discount_amount"},
-	{Header: "Ongkir yang ditanggung pembeli", Key: "customer_paid_shipping_fee_amount"},
+	{Header: "Ongkir yang ditanggung pembeli", Key: "customer_shipping_fee"},
 	{Header: "Pengembalian ongkir yang dibayar pembeli", Key: "refunded_customer_shipping_fee_amount"},
-	{Header: "Ongkir pengembalian barang (yang ditanggung pembeli)", Key: "return_shipping_fee_paid_buyer_amount"},
+	{Header: "Ongkir pengembalian barang (yang ditanggung pembeli)", Key: "return_shipping_fee_amount"},
 	{Header: "Subsidi ongkir", Key: "shipping_fee_subsidy_amount"},
 	{Header: "Biaya pengiriman sesuai jarak dari Program Horison+", Key: "distant_shipping_fee_amount"},
 	{Header: "Biaya layanan logistik", Key: "logistics_service_fee"},
@@ -399,6 +399,7 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 	ship := asMap(tx["shipping_cost_breakdown"])
 	// actual_shipping_fee → kolom "Ongkir ditalangi logistik"; jangan pakai fbm untuk kolom itu.
 	// Jangan export shipping_fee_discount_amount terpisah (sudah tercermin di platform_shipping_fee_discount).
+	// Ongkir pengembalian barang (AB) → return_shipping_fee_amount (bukan return_shipping_fee_paid_buyer).
 	shipKeys := []string{
 		"actual_shipping_fee_amount", "replacement_shipping_fee_amount", "exchange_shipping_fee_amount",
 		"customer_paid_shipping_fee_amount", "return_shipping_fee_amount", "return_shipping_fee_paid_buyer_amount",
@@ -415,10 +416,20 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 				"platform_shipping_fee_discount_amount", "shipping_fee_subsidy_amount",
 				"seller_shipping_fee_discount_amount",
 				"refunded_customer_shipping_fee_amount", "customer_shipping_fee",
+				"refund_customer_shipping_fee",
 			} {
 				put(k, strAny(sup[k]))
 			}
 		}
+	}
+	// Z: ongkir ditanggung pembeli = original customer_shipping_fee (jangan pakai net
+	// customer_paid yang jadi 0 setelah full refund). Fallback ke customer_paid bila supplementary kosong.
+	if flat["customer_shipping_fee"] == "" {
+		put("customer_shipping_fee", flat["customer_paid_shipping_fee_amount"])
+	}
+	// AA: pengembalian ongkir pembeli
+	if flat["refunded_customer_shipping_fee_amount"] == "" {
+		put("refunded_customer_shipping_fee_amount", flat["refund_customer_shipping_fee"])
 	}
 
 	feeKeys := []string{
