@@ -5,6 +5,7 @@ import (
 	"GOamsAPI/database"
 	"GOamsAPI/middleware"
 	"GOamsAPI/shopee"
+	"GOamsAPI/tiktok"
 	"context"
 	"crypto/tls"
 	"fmt"
@@ -48,6 +49,15 @@ type Config struct {
 		Host       string `mapstructure:"host"`
 		ShopID     int    `mapstructure:"shop_id"`
 	} `mapstructure:"shopee"`
+
+	TikTok struct {
+		AppKey      string `mapstructure:"app_key"`
+		AppSecret   string `mapstructure:"app_secret"`
+		APIHost     string `mapstructure:"api_host"`
+		AuthHost    string `mapstructure:"auth_host"`
+		AuthPage    string `mapstructure:"auth_page"`
+		RedirectURI string `mapstructure:"redirect_uri"`
+	} `mapstructure:"tiktok"`
 }
 
 var AppConfig *Config
@@ -80,6 +90,12 @@ func LoadAppConfig() (*Config, error) {
 	}
 	if k := strings.TrimSpace(os.Getenv("SHOPEE_PARTNER_KEY")); k != "" {
 		config.Shopee.PartnerKey = k
+	}
+	if k := strings.TrimSpace(os.Getenv("TIKTOK_APP_KEY")); k != "" {
+		config.TikTok.AppKey = k
+	}
+	if k := strings.TrimSpace(os.Getenv("TIKTOK_APP_SECRET")); k != "" {
+		config.TikTok.AppSecret = k
 	}
 
 	return &config, nil
@@ -272,6 +288,14 @@ func main() {
 		PartnerKey: AppConfig.Shopee.PartnerKey,
 		Host:       AppConfig.Shopee.Host,
 		ShopID:     AppConfig.Shopee.ShopID,
+	})
+	tiktok.Init(tiktok.Config{
+		AppKey:      AppConfig.TikTok.AppKey,
+		AppSecret:   AppConfig.TikTok.AppSecret,
+		APIHost:     AppConfig.TikTok.APIHost,
+		AuthHost:    AppConfig.TikTok.AuthHost,
+		AuthPage:    AppConfig.TikTok.AuthPage,
+		RedirectURI: AppConfig.TikTok.RedirectURI,
 	})
 
 	// Menghubungkan ke Database

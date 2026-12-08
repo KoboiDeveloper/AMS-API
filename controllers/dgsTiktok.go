@@ -1,0 +1,291 @@
+package controllers
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"GOamsAPI/database"
+	"GOamsAPI/tiktok"
+)
+
+const dgsTiktokTO = 120 * time.Second
+
+func dgsTiktokCtx(r *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(r.Context(), dgsTiktokTO)
+}
+
+func dgsTiktokDateUnix(s string, endOfDay bool) (int64, error) {
+	return dgsShopeeDateUnix(s, endOfDay)
+}
+
+// DgsTiktokTokenStatusHandler — GET /dgs/mp/tiktok/token-status
+func DgsTiktokTokenStatusHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		sum, err := tiktok.TokenStatusSummary(ctx, database.Instance)
+		if err != nil {
+			dgsSQLErr(w, "tiktok token", err)
+			return
+		}
+		dgsOK(w, sum, nil)
+	})
+}
+
+// DgsTiktokAuthExchangeHandler — POST /dgs/mp/tiktok/auth/exchange {code}
+func DgsTiktokAuthExchangeHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		code := strings.TrimSpace(r.URL.Query().Get("code"))
+		if code == "" {
+			raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			code = strings.TrimSpace(body.Code)
+		}
+		if code == "" {
+			dgsBad(w, "code wajib")
+			return
+		}
+		shops, err := tiktok.ExchangeCode(ctx, database.Instance, code)
+		if err != nil {
+			dgsFail(w, "5022500", err.Error())
+			return
+		}
+		list := make([]map[string]interface{}, 0, len(shops))
+		for _, s := range shops {
+			list = append(list, map[string]interface{}{
+				"shop_id":      s.ShopID,
+				"shop_name":    s.ShopName,
+				"brand_label":  s.BrandLabel,
+				"status_token": s.StatusToken,
+			})
+		}
+		dgsOK(w, map[string]interface{}{
+			"shop_count": len(list),
+			"shops":      list,
+		}, nil)
+	})
+}
+
+// DgsTiktokShopsHandler — GET /dgs/mp/tiktok/shops
+func DgsTiktokShopsHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		shops, err := tiktok.ListShops(ctx, database.Instance)
+		if err != nil {
+			dgsSQLErr(w, "tiktok shops", err)
+			return
+		}
+		list := make([]map[string]interface{}, 0, len(shops))
+		for _, s := range shops {
+			list = append(list, map[string]interface{}{
+				"shop_id":      s.ShopID,
+				"shop_name":    s.ShopName,
+				"brand_label":  s.BrandLabel,
+				"status_auth":  s.StatusAuth,
+				"status_token": s.StatusToken,
+				"seller_name":  s.SellerName,
+			})
+		}
+		dgsOK(w, map[string]interface{}{"shops": list, "count": len(list)}, nil)
+	})
+}
+
+// DgsTiktokOrdersHandler — GET /dgs/mp/tiktok/orders?shop_id=&from=&to=&status=
+func DgsTiktokOrdersHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		q := r.URL.Query()
+		shopID := strings.TrimSpace(q.Get("shop_id"))
+		if shopID == "" {
+			dgsBad(w, "shop_id wajib")
+			return
+		}
+		fromStr := strings.TrimSpace(q.Get("from"))
+		toStr := strings.TrimSpace(q.Get("to"))
+		if fromStr == "" || toStr == "" {
+			dgsBad(w, "from dan to wajib (YYYY-MM-DD)")
+			return
+		}
+		timeFrom, err := dgsTiktokDateUnix(fromStr, false)
+		if err != nil {
+			dgsBad(w, err.Error())
+			return
+		}
+		timeTo, err := dgsTiktokDateUnix(toStr, true)
+		if err != nil {
+			dgsBad(w, err.Error())
+			return
+		}
+		if timeTo < timeFrom {
+			dgsBad(w, "to harus >= from")
+			return
+		}
+		// TTS typically allows ~30 days window; clamp to 30 days from to.
+		if timeTo-timeFrom > 30*24*3600 {
+			timeFrom = timeTo - 30*24*3600
+		}
+		status := strings.TrimSpace(q.Get("status"))
+		orders := make([]interface{}, 0)
+		pageToken := ""
+		for page := 0; page < 20; page++ {
+			raw, err := tiktok.SearchOrders(ctx, database.Instance, shopID, timeFrom, timeTo, status, pageToken, 50)
+			if err != nil {
+				dgsFail(w, "5022500", err.Error())
+				return
+			}
+			data, _ := raw["data"].(map[string]interface{})
+			if data == nil {
+				break
+			}
+			list, _ := data["orders"].([]interface{})
+			orders = append(orders, list...)
+			next, _ := data["next_page_token"].(string)
+			if strings.TrimSpace(next) == "" {
+				break
+			}
+			pageToken = next
+		}
+		dgsOK(w, map[string]interface{}{
+			"count":   len(orders),
+			"orders":  orders,
+			"from":    fromStr,
+			"to":      toStr,
+			"status":  status,
+			"shop_id": shopID,
+		}, nil)
+	})
+}
+
+// DgsTiktokItemsHandler — GET /dgs/mp/tiktok/items?shop_id=&page_token=
+func DgsTiktokItemsHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		q := r.URL.Query()
+		shopID := strings.TrimSpace(q.Get("shop_id"))
+		if shopID == "" {
+			dgsBad(w, "shop_id wajib")
+			return
+		}
+		pageSize, _ := strconv.Atoi(strings.TrimSpace(q.Get("page_size")))
+		raw, err := tiktok.SearchProducts(ctx, database.Instance, shopID, strings.TrimSpace(q.Get("page_token")), pageSize)
+		if err != nil {
+			dgsFail(w, "5022500", err.Error())
+			return
+		}
+		data, _ := raw["data"].(map[string]interface{})
+		products := []interface{}{}
+		next := ""
+		if data != nil {
+			if list, ok := data["products"].([]interface{}); ok {
+				products = list
+			}
+			next, _ = data["next_page_token"].(string)
+		}
+		dgsOK(w, map[string]interface{}{
+			"products":        products,
+			"count":           len(products),
+			"next_page_token": next,
+			"shop_id":         shopID,
+		}, nil)
+	})
+}
+
+// DgsTiktokReturnsHandler — GET /dgs/mp/tiktok/returns?shop_id=&from=&to=
+func DgsTiktokReturnsHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		q := r.URL.Query()
+		shopID := strings.TrimSpace(q.Get("shop_id"))
+		if shopID == "" {
+			dgsBad(w, "shop_id wajib")
+			return
+		}
+		fromStr := strings.TrimSpace(q.Get("from"))
+		toStr := strings.TrimSpace(q.Get("to"))
+		if fromStr == "" || toStr == "" {
+			to := time.Now()
+			from := to.AddDate(0, 0, -14)
+			fromStr = from.Format("2006-01-02")
+			toStr = to.Format("2006-01-02")
+		}
+		timeFrom, err := dgsTiktokDateUnix(fromStr, false)
+		if err != nil {
+			dgsBad(w, err.Error())
+			return
+		}
+		timeTo, err := dgsTiktokDateUnix(toStr, true)
+		if err != nil {
+			dgsBad(w, err.Error())
+			return
+		}
+		returns := make([]interface{}, 0)
+		pageToken := ""
+		for page := 0; page < 10; page++ {
+			raw, err := tiktok.SearchReturns(ctx, database.Instance, shopID, timeFrom, timeTo, pageToken, 50)
+			if err != nil {
+				dgsFail(w, "5022500", err.Error())
+				return
+			}
+			data, _ := raw["data"].(map[string]interface{})
+			if data == nil {
+				break
+			}
+			list, _ := data["return_orders"].([]interface{})
+			if list == nil {
+				list, _ = data["returns"].([]interface{})
+			}
+			returns = append(returns, list...)
+			next, _ := data["next_page_token"].(string)
+			if strings.TrimSpace(next) == "" {
+				break
+			}
+			pageToken = next
+		}
+		dgsOK(w, map[string]interface{}{
+			"count":   len(returns),
+			"returns": returns,
+			"from":    fromStr,
+			"to":      toStr,
+			"shop_id": shopID,
+		}, nil)
+	})
+}
+
+// DgsTiktokSettlementHandler — GET /dgs/mp/tiktok/settlement?shop_id=&order_id=
+func DgsTiktokSettlementHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		q := r.URL.Query()
+		shopID := strings.TrimSpace(q.Get("shop_id"))
+		orderID := strings.TrimSpace(q.Get("order_id"))
+		if shopID == "" {
+			dgsBad(w, "shop_id wajib")
+			return
+		}
+		if orderID == "" {
+			dgsBad(w, "order_id wajib")
+			return
+		}
+		raw, err := tiktok.OrderSettlements(ctx, database.Instance, shopID, orderID)
+		if err != nil {
+			dgsFail(w, "5022500", err.Error())
+			return
+		}
+		dgsOK(w, raw["data"], nil)
+	})
+}
