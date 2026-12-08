@@ -53,6 +53,7 @@ type Config struct {
 	TikTok struct {
 		AppKey      string `mapstructure:"app_key"`
 		AppSecret   string `mapstructure:"app_secret"`
+		ServiceID   string `mapstructure:"service_id"`
 		APIHost     string `mapstructure:"api_host"`
 		AuthHost    string `mapstructure:"auth_host"`
 		AuthPage    string `mapstructure:"auth_page"`
@@ -96,6 +97,9 @@ func LoadAppConfig() (*Config, error) {
 	}
 	if k := strings.TrimSpace(os.Getenv("TIKTOK_APP_SECRET")); k != "" {
 		config.TikTok.AppSecret = k
+	}
+	if k := strings.TrimSpace(os.Getenv("TIKTOK_SERVICE_ID")); k != "" {
+		config.TikTok.ServiceID = k
 	}
 
 	return &config, nil
@@ -292,6 +296,7 @@ func main() {
 	tiktok.Init(tiktok.Config{
 		AppKey:      AppConfig.TikTok.AppKey,
 		AppSecret:   AppConfig.TikTok.AppSecret,
+		ServiceID:   AppConfig.TikTok.ServiceID,
 		APIHost:     AppConfig.TikTok.APIHost,
 		AuthHost:    AppConfig.TikTok.AuthHost,
 		AuthPage:    AppConfig.TikTok.AuthPage,

@@ -30,9 +30,11 @@ const (
 )
 
 // Config credentials — set via Init or env (TIKTOK_*).
+// ServiceID is required for seller authorize URL (different from AppKey).
 type Config struct {
 	AppKey      string
 	AppSecret   string
+	ServiceID   string
 	APIHost     string
 	AuthHost    string
 	AuthPage    string
@@ -60,6 +62,9 @@ func Init(c Config) {
 	if s := strings.TrimSpace(c.AppSecret); s != "" {
 		cfg.AppSecret = s
 	}
+	if s := strings.TrimSpace(c.ServiceID); s != "" {
+		cfg.ServiceID = s
+	}
 	if s := strings.TrimSpace(c.APIHost); s != "" {
 		cfg.APIHost = strings.TrimRight(s, "/")
 	}
@@ -83,6 +88,9 @@ func activeCfg() Config {
 	}
 	if c.AppSecret == "" {
 		c.AppSecret = strings.TrimSpace(os.Getenv("TIKTOK_APP_SECRET"))
+	}
+	if c.ServiceID == "" {
+		c.ServiceID = strings.TrimSpace(os.Getenv("TIKTOK_SERVICE_ID"))
 	}
 	if v := strings.TrimSpace(os.Getenv("TIKTOK_API_HOST")); v != "" {
 		c.APIHost = strings.TrimRight(v, "/")
@@ -161,7 +169,7 @@ func BrandLabelFromName(name string) string {
 	case strings.Contains(n, "queensland"):
 		return "Queensland"
 	case strings.Contains(n, "celcius") || strings.Contains(n, "celsius"):
-		return "Celcius"
+		return "Celcius Men"
 	default:
 		if strings.TrimSpace(name) == "" {
 			return "TikTok"
@@ -315,13 +323,15 @@ SET access_token = @a,
 }
 
 // AuthURL builds seller authorization URL.
+// Uses Service ID from Partner Center (not App Key).
 func AuthURL(state string) (string, error) {
 	c := activeCfg()
-	if c.AppKey == "" {
-		return "", fmt.Errorf("TIKTOK_APP_KEY / config.tiktok.app_key belum diisi")
+	sid := strings.TrimSpace(c.ServiceID)
+	if sid == "" {
+		return "", fmt.Errorf("TIKTOK_SERVICE_ID / config.tiktok.service_id belum diisi (bukan app_key)")
 	}
 	q := url.Values{}
-	q.Set("service_id", c.AppKey)
+	q.Set("service_id", sid)
 	if strings.TrimSpace(state) != "" {
 		q.Set("state", state)
 	}
