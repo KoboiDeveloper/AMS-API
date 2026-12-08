@@ -168,6 +168,45 @@ func DgsTiktokOrdersHandler() http.HandlerFunc {
 	})
 }
 
+// DgsTiktokOrderDetailHandler — GET /dgs/mp/tiktok/orders/detail?shop_id=&order_id=
+func DgsTiktokOrderDetailHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsTiktokCtx(r)
+		defer cancel()
+		q := r.URL.Query()
+		shopID := strings.TrimSpace(q.Get("shop_id"))
+		orderID := strings.TrimSpace(q.Get("order_id"))
+		if shopID == "" {
+			dgsBad(w, "shop_id wajib")
+			return
+		}
+		if orderID == "" {
+			dgsBad(w, "order_id wajib")
+			return
+		}
+		raw, err := tiktok.GetOrdersByIDs(ctx, database.Instance, shopID, []string{orderID})
+		if err != nil {
+			dgsFail(w, "5022500", err.Error())
+			return
+		}
+		data, _ := raw["data"].(map[string]interface{})
+		var order interface{}
+		if data != nil {
+			if list, ok := data["orders"].([]interface{}); ok && len(list) > 0 {
+				order = list[0]
+			}
+		}
+		if order == nil {
+			dgsFail(w, "4042500", "order tidak ditemukan")
+			return
+		}
+		dgsOK(w, map[string]interface{}{
+			"order":   order,
+			"shop_id": shopID,
+		}, nil)
+	})
+}
+
 // DgsTiktokItemsHandler — GET /dgs/mp/tiktok/items?shop_id=&page_token=
 func DgsTiktokItemsHandler() http.HandlerFunc {
 	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {

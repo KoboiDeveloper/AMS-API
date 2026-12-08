@@ -1083,6 +1083,7 @@ func RegisterDigitalSalesRoutes(r *mux.Router) {
 	r.HandleFunc("/dgs/mp/tiktok/auth/exchange", DgsTiktokAuthExchangeHandler()).Methods("POST")
 	r.HandleFunc("/dgs/mp/tiktok/shops", DgsTiktokShopsHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/tiktok/orders", DgsTiktokOrdersHandler()).Methods("GET")
+	r.HandleFunc("/dgs/mp/tiktok/orders/detail", DgsTiktokOrderDetailHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/tiktok/items", DgsTiktokItemsHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/tiktok/returns", DgsTiktokReturnsHandler()).Methods("GET")
 	r.HandleFunc("/dgs/mp/tiktok/settlement", DgsTiktokSettlementHandler()).Methods("GET")

@@ -652,7 +652,7 @@ func SearchProducts(ctx context.Context, db *sql.DB, shopID, pageToken string, p
 	if pageToken != "" {
 		q["page_token"] = pageToken
 	}
-	body := map[string]interface{}{"status": "ACTIVE"}
+	body := map[string]interface{}{"status": "ACTIVATE"}
 	return CallJSON(ctx, db, shopID, http.MethodPost, "/product/202309/products/search", q, body)
 }
 
