@@ -348,14 +348,14 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 	put("seller_discount_refund_amount", nestGet(tx, "revenue_breakdown", "seller_discount_refund_amount"))
 	put("refund_subtotal_before_discount_amount", nestGet(tx, "revenue_breakdown", "refund_subtotal_before_discount_amount"))
 	put("distant_item_fee_amount", nestGet(tx, "revenue_breakdown", "distant_item_fee_amount"))
-	// Approx: subtotal after seller discount = before - seller discount (Seller Center style)
+	// Seller Center: after = before + discount (API already uses settlement sign; often negative for potongan).
 	if rev != nil {
 		before := parseAmt(strAny(rev["subtotal_before_discount_amount"]))
 		disc := parseAmt(strAny(rev["seller_discount_amount"]))
 		if before.Valid {
 			after := before.Float64
 			if disc.Valid {
-				after -= disc.Float64
+				after += disc.Float64
 			}
 			put("subtotal_after_seller_discount", strconv.FormatFloat(after, 'f', -1, 64))
 		}
@@ -364,7 +364,7 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 		if refBefore.Valid {
 			after := refBefore.Float64
 			if refDisc.Valid {
-				after -= refDisc.Float64
+				after += refDisc.Float64
 			}
 			put("refund_subtotal_after_discount", strconv.FormatFloat(after, 'f', -1, 64))
 		}
