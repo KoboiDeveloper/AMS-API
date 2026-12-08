@@ -207,7 +207,7 @@ func DgsTiktokOrderDetailHandler() http.HandlerFunc {
 	})
 }
 
-// DgsTiktokItemsHandler — GET /dgs/mp/tiktok/items?shop_id=&page_token=
+// DgsTiktokItemsHandler — GET /dgs/mp/tiktok/items?shop_id=&page_token=&status=
 func DgsTiktokItemsHandler() http.HandlerFunc {
 	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
 		ctx, cancel := dgsTiktokCtx(r)
@@ -219,7 +219,8 @@ func DgsTiktokItemsHandler() http.HandlerFunc {
 			return
 		}
 		pageSize, _ := strconv.Atoi(strings.TrimSpace(q.Get("page_size")))
-		raw, err := tiktok.SearchProducts(ctx, database.Instance, shopID, strings.TrimSpace(q.Get("page_token")), pageSize)
+		status := strings.TrimSpace(q.Get("status"))
+		raw, err := tiktok.SearchProducts(ctx, database.Instance, shopID, strings.TrimSpace(q.Get("page_token")), pageSize, status)
 		if err != nil {
 			dgsFail(w, "5022500", err.Error())
 			return
@@ -238,6 +239,7 @@ func DgsTiktokItemsHandler() http.HandlerFunc {
 			"count":           len(products),
 			"next_page_token": next,
 			"shop_id":         shopID,
+			"status":          status,
 		}, nil)
 	})
 }

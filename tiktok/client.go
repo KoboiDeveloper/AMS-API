@@ -644,15 +644,20 @@ func GetOrdersByIDs(ctx context.Context, db *sql.DB, shopID string, ids []string
 }
 
 // SearchProducts POST /product/202309/products/search
-func SearchProducts(ctx context.Context, db *sql.DB, shopID, pageToken string, pageSize int) (map[string]interface{}, error) {
+// status: ALL | DRAFT | PENDING | FAILED | ACTIVATE | SELLER_DEACTIVATED | PLATFORM_DEACTIVATED | FREEZE | DELETED
+func SearchProducts(ctx context.Context, db *sql.DB, shopID, pageToken string, pageSize int, status string) (map[string]interface{}, error) {
 	if pageSize <= 0 || pageSize > 100 {
 		pageSize = 50
+	}
+	st := strings.TrimSpace(strings.ToUpper(status))
+	if st == "" {
+		st = "ACTIVATE"
 	}
 	q := map[string]string{"page_size": strconv.Itoa(pageSize)}
 	if pageToken != "" {
 		q["page_token"] = pageToken
 	}
-	body := map[string]interface{}{"status": "ACTIVATE"}
+	body := map[string]interface{}{"status": st}
 	return CallJSON(ctx, db, shopID, http.MethodPost, "/product/202309/products/search", q, body)
 }
 
