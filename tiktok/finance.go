@@ -34,14 +34,14 @@ var FinanceExportColumns = []ExportColumn{
 	{Header: "Total pengembalian dana setelah diskon", Key: "refund_subtotal_after_discount"},
 	{Header: "Total pengembalian dana sebelum diskon", Key: "refund_subtotal_before_discount_amount"},
 	{Header: "Pengembalian dana diskon penjual", Key: "seller_discount_refund_amount"},
-	{Header: "Total Biaya", Key: "fee_tax_amount"},
+	{Header: "Total Biaya", Key: "total_biaya"},
 	{Header: "Biaya komisi platform", Key: "platform_commission_amount"},
 	{Header: "Biaya layanan pre-order", Key: "pre_order_service_fee_amount"},
 	{Header: "Biaya layanan Mall", Key: "mall_service_fee_amount"},
 	{Header: "Biaya Pembayaran", Key: "transaction_fee_amount"},
 	{Header: "Credit card installment - Handling fee", Key: "credit_card_handling_fee_amount"},
-	{Header: "Ongkir", Key: "actual_shipping_fee_amount"},
-	{Header: "Ongkir yang ditalangi penyedia jasa logistik", Key: "fbm_shipping_cost_amount"},
+	{Header: "Ongkir", Key: "shipping_cost_amount"},
+	{Header: "Ongkir yang ditalangi penyedia jasa logistik", Key: "actual_shipping_fee_amount"},
 	{Header: "Ongkir penggantian (ditanggung pembeli)", Key: "replacement_shipping_fee_amount"},
 	{Header: "Ongkir penukaran (ditanggung pembeli)", Key: "exchange_shipping_fee_amount"},
 	{Header: "Ongkir yang ditanggung platform", Key: "platform_shipping_fee_discount_amount"},
@@ -61,10 +61,10 @@ var FinanceExportColumns = []ExportColumn{
 	{Header: "Komisi iklan toko Mitra Afiliasi", Key: "tap_shop_ads_commission"},
 	{Header: "Biaya layanan Program Bebas Ongkir", Key: "sfp_service_fee_amount"},
 	{Header: "Komisi dinamis", Key: "dynamic_commission_amount"},
-	{Header: "Biaya layanan Program Growth Xtra", Key: "voucher_xtra_service_fee_amount"},
+	{Header: "Biaya layanan Program Growth Xtra", Key: "bonus_cashback_service_fee_amount"},
 	{Header: "Biaya layanan Khusus LIVE", Key: "live_specials_fee_amount"},
-	{Header: "Biaya layanan Growth Xtra Program Super", Key: "seller_growth_fee_amount"},
-	{Header: "Biaya pemrosesan pesanan", Key: "transaction_fee_amount"},
+	{Header: "Biaya layanan Growth Xtra Program Super", Key: "voucher_xtra_service_fee_amount"},
+	{Header: "Biaya pemrosesan pesanan", Key: "vn_fix_infrastructure_fee"},
 	{Header: "Biaya layanan Program EAMS", Key: "external_affiliate_marketing_fee_amount"},
 	{Header: "Biaya layanan Brands Crazy Deal/Flash Sale", Key: "flash_sales_service_fee_amount"},
 	{Header: "Biaya Dilayani Tokopedia", Key: "dt_service_fee_amount"},
@@ -303,7 +303,8 @@ func fmtUnixLocal(u int64) string {
 }
 
 // FlattenFinanceTransaction maps API transaction → flat_json + typed fields.
-func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int64) (flat map[string]string, meta FinanceTxnMeta) {
+// statementCurrency is used when txn.currency is empty (common on statement API).
+func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int64, statementCurrency string) (flat map[string]string, meta FinanceTxnMeta) {
 	flat = map[string]string{}
 	put := func(k, v string) {
 		if strings.TrimSpace(v) != "" {
@@ -330,17 +331,42 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 	orderCreate := parseUnixAny(tx["order_create_time"])
 	settleUnix := statementTimeUnix
 
+	currency := strAny(tx["currency"])
+	if currency == "" {
+		currency = strings.TrimSpace(statementCurrency)
+	}
+	if currency == "" {
+		currency = "IDR"
+	}
+
 	put("id_ref", idRef)
 	put("transaction_type", txnType)
 	put("order_create_time", fmtUnixLocal(orderCreate))
-	put("order_pay_time", "") // tidak selalu ada di statement API
-	put("currency", strAny(tx["currency"]))
+	put("order_pay_time", "") // tidak ada di statement transaction API
+	put("currency", currency)
 	put("settlement_amount", strAny(tx["settlement_amount"]))
 	put("revenue_amount", strAny(tx["revenue_amount"]))
 	put("fee_tax_amount", strAny(tx["fee_tax_amount"]))
 	put("shipping_cost_amount", strAny(tx["shipping_cost_amount"]))
 	put("adjustment_amount", strAny(tx["adjustment_amount"]))
 	put("related_order_id", related)
+
+	// Total Biaya (Seller Center) = fee_tax + shipping; jangan double-count komponen V:AE.
+	feeTax := parseAmt(strAny(tx["fee_tax_amount"]))
+	shipTot := parseAmt(strAny(tx["shipping_cost_amount"]))
+	totalBiaya := 0.0
+	hasBiaya := false
+	if feeTax.Valid {
+		totalBiaya += feeTax.Float64
+		hasBiaya = true
+	}
+	if shipTot.Valid {
+		totalBiaya += shipTot.Float64
+		hasBiaya = true
+	}
+	if hasBiaya {
+		put("total_biaya", strconv.FormatFloat(totalBiaya, 'f', -1, 64))
+	}
 
 	rev := asMap(tx["revenue_breakdown"])
 	put("subtotal_before_discount_amount", nestGet(tx, "revenue_breakdown", "subtotal_before_discount_amount"))
@@ -371,6 +397,8 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 	}
 
 	ship := asMap(tx["shipping_cost_breakdown"])
+	// actual_shipping_fee → kolom "Ongkir ditalangi logistik"; jangan pakai fbm untuk kolom itu.
+	// Jangan export shipping_fee_discount_amount terpisah (sudah tercermin di platform_shipping_fee_discount).
 	shipKeys := []string{
 		"actual_shipping_fee_amount", "replacement_shipping_fee_amount", "exchange_shipping_fee_amount",
 		"customer_paid_shipping_fee_amount", "return_shipping_fee_amount", "return_shipping_fee_paid_buyer_amount",
@@ -385,7 +413,7 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 		if sup != nil {
 			for _, k := range []string{
 				"platform_shipping_fee_discount_amount", "shipping_fee_subsidy_amount",
-				"seller_shipping_fee_discount_amount", "fbm_shipping_cost_amount",
+				"seller_shipping_fee_discount_amount",
 				"refunded_customer_shipping_fee_amount", "customer_shipping_fee",
 			} {
 				put(k, strAny(sup[k]))
@@ -407,6 +435,7 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 		"failed_delivery_shipping_fee", "buyer_fault_return_shipping_fee", "insurance_fee",
 		"auto_post_shoppable_video_commission_fee", "cofunded_promotion_service_fee_amount",
 		"bonus_cashback_service_fee_amount", "smart_promotion_fee_amount",
+		"vn_fix_infrastructure_fee",
 	}
 	for _, k := range feeKeys {
 		put(k, nestGet(tx, "fee_tax_breakdown", "fee", k))
@@ -464,7 +493,7 @@ func FlattenFinanceTransaction(tx map[string]interface{}, statementTimeUnix int6
 		AdjustmentID:    adjID,
 		RelatedOrderID:  related,
 		TransactionType: txnType,
-		Currency:        strAny(tx["currency"]),
+		Currency:        currency,
 		OrderCreateUnix: orderCreate,
 		SettlementUnix:  settleUnix,
 		SettlementAmt:   parseAmt(strAny(tx["settlement_amount"])),
@@ -669,7 +698,8 @@ func SyncFinanceStatements(ctx context.Context, db *sql.DB, shopID string, fromU
 			if stUnix == 0 {
 				stUnix = parseUnixAny(st["create_time"])
 			}
-			n, err := syncStatementTransactions(ctx, db, shopID, sid, stUnix)
+			stCurrency := strAny(st["currency"])
+			n, err := syncStatementTransactions(ctx, db, shopID, sid, stUnix, stCurrency)
 			if err != nil {
 				return nil, err
 			}
@@ -690,7 +720,7 @@ func SyncFinanceStatements(ctx context.Context, db *sql.DB, shopID string, fromU
 	}, nil
 }
 
-func syncStatementTransactions(ctx context.Context, db *sql.DB, shopID, statementID string, statementUnix int64) (int, error) {
+func syncStatementTransactions(ctx context.Context, db *sql.DB, shopID, statementID string, statementUnix int64, statementCurrency string) (int, error) {
 	count := 0
 	pageToken := ""
 	for {
@@ -702,6 +732,9 @@ func syncStatementTransactions(ctx context.Context, db *sql.DB, shopID, statemen
 		if data == nil {
 			break
 		}
+		if statementCurrency == "" {
+			statementCurrency = strAny(data["currency"])
+		}
 		list := asSlice(data["transactions"])
 		if len(list) == 0 {
 			list = asSlice(data["statement_transactions"])
@@ -711,7 +744,7 @@ func syncStatementTransactions(ctx context.Context, db *sql.DB, shopID, statemen
 			if tx == nil {
 				continue
 			}
-			flat, meta := FlattenFinanceTransaction(tx, statementUnix)
+			flat, meta := FlattenFinanceTransaction(tx, statementUnix, statementCurrency)
 			if err := UpsertFinanceTransaction(ctx, db, shopID, statementID, flat, meta, tx); err != nil {
 				return count, fmt.Errorf("upsert txn: %w", err)
 			}

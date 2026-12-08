@@ -259,6 +259,14 @@ func DgsTiktokFinanceExportHandler() http.HandlerFunc {
 					if v == "" {
 						v = strconv.FormatFloat(row.FeeTaxAmt, 'f', -1, 64)
 					}
+				case "shipping_cost_amount":
+					if v == "" {
+						v = strconv.FormatFloat(row.ShippingAmt, 'f', -1, 64)
+					}
+				case "total_biaya":
+					if v == "" {
+						v = strconv.FormatFloat(row.FeeTaxAmt+row.ShippingAmt, 'f', -1, 64)
+					}
 				case "product_detail":
 					if v == "" {
 						v = row.ProductDetail
