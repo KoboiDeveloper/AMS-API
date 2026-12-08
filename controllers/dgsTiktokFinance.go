@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"context"
-	"encoding/csv"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +12,8 @@ import (
 
 	"GOamsAPI/database"
 	"GOamsAPI/tiktok"
+
+	"github.com/xuri/excelize/v2"
 )
 
 const dgsTiktokFinanceTO = 5 * time.Minute
@@ -205,22 +206,29 @@ func DgsTiktokFinanceExportHandler() http.HandlerFunc {
 			return
 		}
 
-		fname := fmt.Sprintf("tiktok-transaksi-%s-%s-%s.csv", shopID, fromStr, toStr)
+		fname := fmt.Sprintf("tiktok-transaksi-%s-%s-%s.xlsx", shopID, fromStr, toStr)
 		if fromStr == "" {
-			fname = fmt.Sprintf("tiktok-transaksi-%s.csv", shopID)
+			fname = fmt.Sprintf("tiktok-transaksi-%s.xlsx", shopID)
 		}
-		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="`+fname+`"`)
-		// UTF-8 BOM for Excel
-		_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF})
-		cw := csv.NewWriter(w)
-		headers := make([]string, len(tiktok.FinanceExportColumns))
+
+		f := excelize.NewFile()
+		defer func() { _ = f.Close() }()
+		sheet := "Transaksi"
+		_ = f.SetSheetName("Sheet1", sheet)
+		headers := make([]interface{}, len(tiktok.FinanceExportColumns))
 		for i, c := range tiktok.FinanceExportColumns {
 			headers[i] = c.Header
 		}
-		_ = cw.Write(headers)
-		for _, row := range rows {
-			rec := make([]string, len(tiktok.FinanceExportColumns))
+		_ = f.SetSheetRow(sheet, "A1", &headers)
+		styleHeader, _ := f.NewStyle(&excelize.Style{
+			Font:      &excelize.Font{Bold: true},
+			Alignment: &excelize.Alignment{WrapText: true, Vertical: "center"},
+		})
+		_ = f.SetRowStyle(sheet, 1, 1, styleHeader)
+		_ = f.SetRowHeight(sheet, 1, 22)
+
+		for ri, row := range rows {
+			rec := make([]interface{}, len(tiktok.FinanceExportColumns))
 			for i, c := range tiktok.FinanceExportColumns {
 				v := ""
 				if row.Flat != nil {
@@ -256,10 +264,32 @@ func DgsTiktokFinanceExportHandler() http.HandlerFunc {
 						v = row.ProductDetail
 					}
 				}
-				rec[i] = v
+				// Keep order IDs as text so Excel doesn't mangled them
+				if c.Key == "id_ref" || c.Key == "related_order_id" {
+					rec[i] = v
+					continue
+				}
+				if f64, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil && strings.TrimSpace(v) != "" {
+					rec[i] = f64
+				} else {
+					rec[i] = v
+				}
 			}
-			_ = cw.Write(rec)
+			cell, _ := excelize.CoordinatesToCellName(1, ri+2)
+			_ = f.SetSheetRow(sheet, cell, &rec)
 		}
-		cw.Flush()
+		_ = f.SetColWidth(sheet, "A", "A", 22)
+		_ = f.SetColWidth(sheet, "B", "B", 16)
+		_ = f.SetColWidth(sheet, "C", "E", 18)
+
+		buf, err := f.WriteToBuffer()
+		if err != nil {
+			dgsFail(w, "5000005", "gagal membuat excel: "+err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+fname+`"`)
+		w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+		_, _ = w.Write(buf.Bytes())
 	})
 }
