@@ -671,7 +671,8 @@ func GetProduct(ctx context.Context, db *sql.DB, shopID, productID string) (map[
 }
 
 // SearchReturns POST /return_refund/202309/returns/search
-func SearchReturns(ctx context.Context, db *sql.DB, shopID string, fromUnix, toUnix int64, pageToken string, pageSize int) (map[string]interface{}, error) {
+// Periode create_time hanya dikirim jika fromUnix atau toUnix > 0 (lookup by order/return ID tanpa periode).
+func SearchReturns(ctx context.Context, db *sql.DB, shopID string, fromUnix, toUnix int64, orderIDs, returnIDs []string, pageToken string, pageSize int) (map[string]interface{}, error) {
 	if pageSize <= 0 || pageSize > 50 {
 		pageSize = 50
 	}
@@ -679,9 +680,16 @@ func SearchReturns(ctx context.Context, db *sql.DB, shopID string, fromUnix, toU
 	if pageToken != "" {
 		q["page_token"] = pageToken
 	}
-	body := map[string]interface{}{
-		"create_time_ge": fromUnix,
-		"create_time_lt": toUnix + 1,
+	body := map[string]interface{}{}
+	if fromUnix > 0 || toUnix > 0 {
+		body["create_time_ge"] = fromUnix
+		body["create_time_lt"] = toUnix + 1
+	}
+	if len(orderIDs) > 0 {
+		body["order_ids"] = orderIDs
+	}
+	if len(returnIDs) > 0 {
+		body["return_ids"] = returnIDs
 	}
 	return CallJSON(ctx, db, shopID, http.MethodPost, "/return_refund/202309/returns/search", q, body)
 }

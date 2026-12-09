@@ -293,7 +293,19 @@ func DgsTiktokItemsHandler() http.HandlerFunc {
 	})
 }
 
-// DgsTiktokReturnsHandler — GET /dgs/mp/tiktok/returns?shop_id=&from=&to=
+// splitCSVIDs memecah "a, b,c" menjadi slice ID yang sudah di-trim dan tanpa kosong.
+func splitCSVIDs(raw string) []string {
+	out := []string{}
+	for _, part := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(part); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// DgsTiktokReturnsHandler — GET /dgs/mp/tiktok/returns?shop_id=&from=&to=&order_id=&return_id=
+// Jika order_id atau return_id diisi, periode diabaikan (lookup langsung).
 func DgsTiktokReturnsHandler() http.HandlerFunc {
 	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
 		ctx, cancel := dgsTiktokCtx(r)
@@ -304,28 +316,38 @@ func DgsTiktokReturnsHandler() http.HandlerFunc {
 			dgsBad(w, "shop_id wajib")
 			return
 		}
+		orderIDs := splitCSVIDs(q.Get("order_id"))
+		returnIDs := splitCSVIDs(q.Get("return_id"))
+		lookup := len(orderIDs) > 0 || len(returnIDs) > 0
+
 		fromStr := strings.TrimSpace(q.Get("from"))
 		toStr := strings.TrimSpace(q.Get("to"))
-		if fromStr == "" || toStr == "" {
-			to := time.Now()
-			from := to.AddDate(0, 0, -14)
-			fromStr = from.Format("2006-01-02")
-			toStr = to.Format("2006-01-02")
+		var timeFrom, timeTo int64
+		if !lookup {
+			if fromStr == "" || toStr == "" {
+				to := time.Now()
+				from := to.AddDate(0, 0, -14)
+				fromStr = from.Format("2006-01-02")
+				toStr = to.Format("2006-01-02")
+			}
+			var err error
+			timeFrom, err = dgsTiktokDateUnix(fromStr, false)
+			if err != nil {
+				dgsBad(w, err.Error())
+				return
+			}
+			timeTo, err = dgsTiktokDateUnix(toStr, true)
+			if err != nil {
+				dgsBad(w, err.Error())
+				return
+			}
 		}
-		timeFrom, err := dgsTiktokDateUnix(fromStr, false)
-		if err != nil {
-			dgsBad(w, err.Error())
-			return
-		}
-		timeTo, err := dgsTiktokDateUnix(toStr, true)
-		if err != nil {
-			dgsBad(w, err.Error())
-			return
-		}
+
 		returns := make([]interface{}, 0)
+		var totalCount interface{}
 		pageToken := ""
 		for page := 0; page < 10; page++ {
-			raw, err := tiktok.SearchReturns(ctx, database.Instance, shopID, timeFrom, timeTo, pageToken, 50)
+			raw, err := tiktok.SearchReturns(ctx, database.Instance, shopID, timeFrom, timeTo, orderIDs, returnIDs, pageToken, 50)
 			if err != nil {
 				dgsFail(w, "5022500", err.Error())
 				return
@@ -333,6 +355,9 @@ func DgsTiktokReturnsHandler() http.HandlerFunc {
 			data, _ := raw["data"].(map[string]interface{})
 			if data == nil {
 				break
+			}
+			if totalCount == nil {
+				totalCount = data["total_count"]
 			}
 			list, _ := data["return_orders"].([]interface{})
 			if list == nil {
@@ -345,12 +370,18 @@ func DgsTiktokReturnsHandler() http.HandlerFunc {
 			}
 			pageToken = next
 		}
+		if totalCount == nil {
+			totalCount = len(returns)
+		}
 		dgsOK(w, map[string]interface{}{
-			"count":   len(returns),
-			"returns": returns,
-			"from":    fromStr,
-			"to":      toStr,
-			"shop_id": shopID,
+			"count":       len(returns),
+			"total_count": totalCount,
+			"returns":     returns,
+			"from":        fromStr,
+			"to":          toStr,
+			"shop_id":     shopID,
+			"order_id":    strings.Join(orderIDs, ","),
+			"return_id":   strings.Join(returnIDs, ","),
 		}, nil)
 	})
 }
