@@ -661,6 +661,15 @@ func SearchProducts(ctx context.Context, db *sql.DB, shopID, pageToken string, p
 	return CallJSON(ctx, db, shopID, http.MethodPost, "/product/202309/products/search", q, body)
 }
 
+// GetProduct GET /product/202309/products/{product_id}
+func GetProduct(ctx context.Context, db *sql.DB, shopID, productID string) (map[string]interface{}, error) {
+	pid := strings.TrimSpace(productID)
+	if pid == "" {
+		return nil, fmt.Errorf("product_id kosong")
+	}
+	return CallJSON(ctx, db, shopID, http.MethodGet, "/product/202309/products/"+pid, nil, nil)
+}
+
 // SearchReturns POST /return_refund/202309/returns/search
 func SearchReturns(ctx context.Context, db *sql.DB, shopID string, fromUnix, toUnix int64, pageToken string, pageSize int) (map[string]interface{}, error) {
 	if pageSize <= 0 || pageSize > 50 {

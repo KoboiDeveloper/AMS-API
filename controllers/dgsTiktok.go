@@ -3,6 +3,7 @@ package controllers
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -200,9 +201,57 @@ func DgsTiktokOrderDetailHandler() http.HandlerFunc {
 			dgsFail(w, "4042500", "order tidak ditemukan")
 			return
 		}
+		skuPrices := map[string]map[string]interface{}{}
+		if ordMap, ok := order.(map[string]interface{}); ok {
+			seenPID := map[string]bool{}
+			if items, ok := ordMap["line_items"].([]interface{}); ok {
+				for _, rawIt := range items {
+					it, ok := rawIt.(map[string]interface{})
+					if !ok {
+						continue
+					}
+					pid := strings.TrimSpace(fmt.Sprint(it["product_id"]))
+					if pid == "" || pid == "<nil>" || seenPID[pid] {
+						continue
+					}
+					seenPID[pid] = true
+					pRaw, err := tiktok.GetProduct(ctx, database.Instance, shopID, pid)
+					if err != nil {
+						continue
+					}
+					pData, _ := pRaw["data"].(map[string]interface{})
+					if pData == nil {
+						continue
+					}
+					skus, _ := pData["skus"].([]interface{})
+					for _, rawSku := range skus {
+						skuMap, ok := rawSku.(map[string]interface{})
+						if !ok {
+							continue
+						}
+						priceMap, _ := skuMap["price"].(map[string]interface{})
+						if priceMap == nil {
+							continue
+						}
+						entry := map[string]interface{}{
+							"sale_price":          priceMap["sale_price"],
+							"tax_exclusive_price": priceMap["tax_exclusive_price"],
+							"currency":            priceMap["currency"],
+						}
+						if sid := strings.TrimSpace(fmt.Sprint(skuMap["id"])); sid != "" && sid != "<nil>" {
+							skuPrices[sid] = entry
+						}
+						if ssku := strings.TrimSpace(fmt.Sprint(skuMap["seller_sku"])); ssku != "" && ssku != "<nil>" {
+							skuPrices[ssku] = entry
+						}
+					}
+				}
+			}
+		}
 		dgsOK(w, map[string]interface{}{
-			"order":   order,
-			"shop_id": shopID,
+			"order":      order,
+			"sku_prices": skuPrices,
+			"shop_id":    shopID,
 		}, nil)
 	})
 }

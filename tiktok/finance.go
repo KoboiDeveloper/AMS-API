@@ -789,8 +789,29 @@ type FinanceTxnRow struct {
 	Flat            map[string]string
 }
 
+func financeSortClause(sortField, sortOrder string) string {
+	col := map[string]string{
+		"id_ref":            "ISNULL(NULLIF(order_id,''), ISNULL(adjustment_id, transaction_id))",
+		"order_id":          "ISNULL(NULLIF(order_id,''), ISNULL(adjustment_id, transaction_id))",
+		"transaction_type":  "transaction_type",
+		"order_create_unix": "order_create_unix",
+		"settlement_unix":   "settlement_unix",
+		"settlement_amount": "settlement_amount",
+		"revenue_amount":    "revenue_amount",
+		"fee_tax_amount":    "fee_tax_amount",
+	}[strings.TrimSpace(strings.ToLower(sortField))]
+	if col == "" {
+		col = "settlement_unix"
+	}
+	dir := "DESC"
+	if strings.EqualFold(strings.TrimSpace(sortOrder), "ASC") {
+		dir = "ASC"
+	}
+	return col + " " + dir + ", order_create_unix DESC"
+}
+
 // QueryFinanceTransactions reads saved rows with filters.
-func QueryFinanceTransactions(ctx context.Context, db *sql.DB, shopID, orderKW, txnType string, fromUnix, toUnix int64, page, pageSize int) (rows []FinanceTxnRow, total int, sumSettlement, sumRevenue, sumFee float64, err error) {
+func QueryFinanceTransactions(ctx context.Context, db *sql.DB, shopID, orderKW, txnType string, fromUnix, toUnix int64, page, pageSize int, sortField, sortOrder string) (rows []FinanceTxnRow, total int, sumSettlement, sumRevenue, sumFee float64, err error) {
 	if page < 1 {
 		page = 1
 	}
@@ -837,7 +858,7 @@ SELECT shop_id, statement_id, transaction_id, ISNULL(order_id,''), ISNULL(transa
   ISNULL(shipping_cost_amount,0), ISNULL(adjustment_amount,0), ISNULL(product_detail,''), ISNULL(flat_json,'{}')
 FROM dbo.tiktok_finance_transaction
 WHERE ` + where + `
-ORDER BY settlement_unix DESC, order_create_unix DESC
+ORDER BY ` + financeSortClause(sortField, sortOrder) + `
 OFFSET @off ROWS FETCH NEXT @n ROWS ONLY`
 
 	rs, err := db.QueryContext(ctx, listQ, listArgs...)
@@ -866,14 +887,14 @@ OFFSET @off ROWS FETCH NEXT @n ROWS ONLY`
 
 // QueryFinanceTransactionsAll for export (cap 50k).
 func QueryFinanceTransactionsAll(ctx context.Context, db *sql.DB, shopID, orderKW, txnType string, fromUnix, toUnix int64) ([]FinanceTxnRow, error) {
-	rows, _, _, _, _, err := QueryFinanceTransactions(ctx, db, shopID, orderKW, txnType, fromUnix, toUnix, 1, 200)
+	rows, _, _, _, _, err := QueryFinanceTransactions(ctx, db, shopID, orderKW, txnType, fromUnix, toUnix, 1, 200, "", "")
 	if err != nil {
 		return nil, err
 	}
 	all := append([]FinanceTxnRow{}, rows...)
 	page := 2
 	for len(rows) == 200 && len(all) < 50000 {
-		rows, _, _, _, _, err = QueryFinanceTransactions(ctx, db, shopID, orderKW, txnType, fromUnix, toUnix, page, 200)
+		rows, _, _, _, _, err = QueryFinanceTransactions(ctx, db, shopID, orderKW, txnType, fromUnix, toUnix, page, 200, "", "")
 		if err != nil {
 			return nil, err
 		}

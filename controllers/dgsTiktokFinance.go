@@ -129,6 +129,7 @@ func DgsTiktokFinanceTransactionsHandler() http.HandlerFunc {
 			ctx, database.Instance, shopID,
 			q.Get("q"), q.Get("type"),
 			fromUnix, toUnix, page, size,
+			q.Get("sort"), q.Get("dir"),
 		)
 		if err != nil {
 			dgsSQLErr(w, "tiktok finance list", err)
