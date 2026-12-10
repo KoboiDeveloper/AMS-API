@@ -179,7 +179,7 @@ BEGIN
         DECLARE @uid varchar(30) = LEFT(LTRIM(RTRIM(ISNULL(COALESCE(@p_actor_nik, @p_created_by), ''))), 30);
         DECLARE @tgl datetime = TRY_CAST(REPLACE(@tglS, '/', '-') AS datetime);
 
-        IF @tipe NOT IN ('NASIONAL', 'PARSIAL') OR @tgl IS NULL OR @ket = ''
+        IF @tipe NOT IN ('NASIONAL', 'PARSIAL', 'NASIONAL_AMS', 'KONSINYASI', 'SHOPPING_BAG') OR @tgl IS NULL OR @ket = ''
         BEGIN
             SET @bitparam = (SELECT '4002500' AS responseCode, 'tipe_so, tgl_so, keterangan wajib.' AS responseMessage FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);
             RETURN;
@@ -224,7 +224,7 @@ BEGIN
         DECLARE @class varchar(30) = LTRIM(RTRIM(ISNULL(JSON_VALUE(@p_payload, '$.class'), '')));
         DECLARE @tgl datetime = TRY_CAST(REPLACE(@tglS, '/', '-') AS datetime);
 
-        IF @id IS NULL OR @tipe NOT IN ('NASIONAL', 'PARSIAL') OR @tgl IS NULL
+        IF @id IS NULL OR @tipe NOT IN ('NASIONAL', 'PARSIAL', 'NASIONAL_AMS', 'KONSINYASI', 'SHOPPING_BAG') OR @tgl IS NULL
         BEGIN
             SET @bitparam = (SELECT '4002500' AS responseCode, 'id / tipe_so / tgl_so wajib.' AS responseMessage FOR JSON PATH, WITHOUT_ARRAY_WRAPPER);
             RETURN;
