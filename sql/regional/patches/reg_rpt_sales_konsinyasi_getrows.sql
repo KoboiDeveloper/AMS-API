@@ -86,6 +86,8 @@ BEGIN
         DECLARE @store varchar(30) = UPPER(LTRIM(RTRIM(ISNULL(COALESCE(NULLIF(@p_id_store, ''), @p_store_id), 'ALL'))));
         IF @store IN ('', '0', 'ALL') SET @store = 'ALL';
 
+        DECLARE @tipe varchar(30) = UPPER(LTRIM(RTRIM(ISNULL(@p_tipe, ''))));
+
         IF OBJECT_ID(N'pos_server.dbo.TR_SALES_HEADER', N'U') IS NULL
            OR OBJECT_ID(N'pos_server.dbo.TR_SALES_DETAIL', N'U') IS NULL
            OR OBJECT_ID(N'pos_server.dbo.DT_PLU', N'U') IS NULL
@@ -93,6 +95,59 @@ BEGIN
             SET @bitparam = (
                 SELECT '4002500' AS responseCode,
                        'pos_server sales tables not reachable from RBACESS' AS responseMessage
+                FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
+            );
+            RETURN;
+        END;
+
+        IF @tipe = 'MANPOWER'
+        BEGIN
+            SET @bitparam = (
+                SELECT '2002500' AS responseCode,
+                       'success' AS responseMessage,
+                       JSON_QUERY((
+                           SELECT
+                                 a.ID_Store AS ID_STORE,
+                                 CONVERT(varchar(10), a.Tanggal_Transaksi, 120) AS TANGGAL,
+                                 ISNULL(sp.ID_SALES, '') AS ID_SALES,
+                                 ISNULL(du.User_Name, '') AS NAMA_SALES,
+                                 c.BRAND,
+                                 ISNULL(c.STYLE, '') AS STYLE,
+                                 SUM(ISNULL(b.QTY, 1)) AS QTY,
+                                 SUM(ISNULL(b.Net, 0)) AS NET
+                           FROM pos_server.dbo.TR_SALES_HEADER AS a WITH (NOLOCK)
+                           INNER JOIN pos_server.dbo.TR_SALES_DETAIL AS b WITH (NOLOCK)
+                               ON b.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
+                           INNER JOIN (
+                               SELECT PLU,
+                                      BRAND,
+                                      MAX(STYLE) AS STYLE
+                               FROM pos_server.dbo.DT_PLU WITH (NOLOCK)
+                               WHERE BRAND IN ('YORS', 'CRUSITA')
+                                 AND (@brand = 'ALL' OR BRAND = @brand)
+                               GROUP BY PLU, BRAND
+                           ) AS c ON c.PLU = b.PLU
+                           OUTER APPLY (
+                               SELECT TOP 1 LTRIM(RTRIM(p.ID_SALES)) AS ID_SALES
+                               FROM pos_server.dbo.TR_SALES_PAYMENT AS p WITH (NOLOCK)
+                               WHERE p.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
+                                 AND NULLIF(LTRIM(RTRIM(ISNULL(p.ID_SALES, ''))), '') IS NOT NULL
+                           ) AS sp
+                           LEFT JOIN pos_server.dbo.dt_user AS du WITH (NOLOCK)
+                               ON du.User_NIK = sp.ID_SALES
+                           WHERE a.Tanggal_Transaksi >= @from
+                             AND a.Tanggal_Transaksi < DATEADD(DAY, 1, @to)
+                             AND a.ID_Store <> '7777'
+                             AND (@store = 'ALL' OR a.ID_Store = @store)
+                           GROUP BY a.ID_Store,
+                                    CONVERT(varchar(10), a.Tanggal_Transaksi, 120),
+                                    ISNULL(sp.ID_SALES, ''),
+                                    ISNULL(du.User_Name, ''),
+                                    c.BRAND,
+                                    ISNULL(c.STYLE, '')
+                           ORDER BY TANGGAL DESC, a.ID_Store, c.BRAND, ISNULL(du.User_Name, '')
+                           FOR JSON PATH
+                       )) AS data
                 FOR JSON PATH, WITHOUT_ARRAY_WRAPPER
             );
             RETURN;
@@ -110,6 +165,7 @@ BEGIN
                              c.PLU,
                              c.ARTICLE,
                              c.DESKRIPSI,
+                             c.STYLE,
                              b.Net
                        FROM pos_server.dbo.TR_SALES_HEADER AS a WITH (NOLOCK)
                        INNER JOIN pos_server.dbo.TR_SALES_DETAIL AS b WITH (NOLOCK)
@@ -118,7 +174,8 @@ BEGIN
                            SELECT PLU,
                                   BRAND,
                                   MAX(ARTICLE) AS ARTICLE,
-                                  MAX(DESKRIPSI) AS DESKRIPSI
+                                  MAX(DESKRIPSI) AS DESKRIPSI,
+                                  MAX(STYLE) AS STYLE
                            FROM pos_server.dbo.DT_PLU WITH (NOLOCK)
                            WHERE BRAND IN ('YORS', 'CRUSITA')
                              AND (@brand = 'ALL' OR BRAND = @brand)
