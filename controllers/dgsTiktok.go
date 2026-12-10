@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"GOamsAPI/database"
@@ -256,6 +257,64 @@ func DgsTiktokOrderDetailHandler() http.HandlerFunc {
 	})
 }
 
+var tiktokProductImgCache sync.Map // key: shopID + ":" + productID -> []interface{}
+
+// enrichTiktokProductImages mengisi main_images tiap produk dari GetProduct (best-effort, concurrent, cached).
+func enrichTiktokProductImages(ctx context.Context, shopID string, products []interface{}) {
+	type job struct {
+		pm  map[string]interface{}
+		pid string
+		key string
+	}
+	var jobs []job
+	for _, raw := range products {
+		pm, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		if imgs, ok := pm["main_images"].([]interface{}); ok && len(imgs) > 0 {
+			continue
+		}
+		pid := strings.TrimSpace(fmt.Sprint(pm["id"]))
+		if pid == "" || pid == "<nil>" {
+			continue
+		}
+		key := shopID + ":" + pid
+		if cached, ok := tiktokProductImgCache.Load(key); ok {
+			pm["main_images"] = cached
+			continue
+		}
+		jobs = append(jobs, job{pm: pm, pid: pid, key: key})
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	const maxWorkers = 8
+	sem := make(chan struct{}, maxWorkers)
+	var wg sync.WaitGroup
+	for _, j := range jobs {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(jb job) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			res, err := tiktok.GetProduct(ctx, database.Instance, shopID, jb.pid)
+			if err != nil {
+				return
+			}
+			data, _ := res["data"].(map[string]interface{})
+			if data == nil {
+				return
+			}
+			if imgs, ok := data["main_images"].([]interface{}); ok && len(imgs) > 0 {
+				tiktokProductImgCache.Store(jb.key, imgs)
+				jb.pm["main_images"] = imgs
+			}
+		}(j)
+	}
+	wg.Wait()
+}
+
 // DgsTiktokItemsHandler — GET /dgs/mp/tiktok/items?shop_id=&page_token=&status=
 func DgsTiktokItemsHandler() http.HandlerFunc {
 	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
@@ -283,6 +342,7 @@ func DgsTiktokItemsHandler() http.HandlerFunc {
 			}
 			next, _ = data["next_page_token"].(string)
 		}
+		enrichTiktokProductImages(ctx, shopID, products)
 		dgsOK(w, map[string]interface{}{
 			"products":        products,
 			"count":           len(products),
