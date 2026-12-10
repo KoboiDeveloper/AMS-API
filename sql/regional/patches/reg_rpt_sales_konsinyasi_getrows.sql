@@ -133,8 +133,12 @@ BEGIN
                                WHERE p.ID_TR_SALES_HEADER = a.ID_TR_SALES_HEADER
                                  AND NULLIF(LTRIM(RTRIM(ISNULL(p.ID_SALES, ''))), '') IS NOT NULL
                            ) AS sp
-                           LEFT JOIN pos_server.dbo.dt_user AS du WITH (NOLOCK)
-                               ON du.User_NIK = sp.ID_SALES
+                           OUTER APPLY (
+                               SELECT TOP 1 LTRIM(RTRIM(u.User_Name)) AS User_Name
+                               FROM pos_server.dbo.dt_user AS u WITH (NOLOCK)
+                               WHERE u.User_NIK = sp.ID_SALES
+                               ORDER BY CASE WHEN NULLIF(LTRIM(RTRIM(u.User_Name)), '-') IS NULL THEN 1 ELSE 0 END, u.User_Name
+                           ) AS du
                            WHERE a.Tanggal_Transaksi >= @from
                              AND a.Tanggal_Transaksi < DATEADD(DAY, 1, @to)
                              AND a.ID_Store <> '7777'
