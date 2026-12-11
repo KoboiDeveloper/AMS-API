@@ -2,7 +2,9 @@ package controllers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -54,7 +56,7 @@ func DgsShopeeTokenStatusHandler() http.HandlerFunc {
 		}
 		authURL := ""
 		if tok.StatusAuth != "yes" || tok.StatusToken == "TOKEN EXPIRED" {
-			if u, e := shopee.AuthPartnerURL("https://cal.amscorp.id/"); e == nil {
+			if u, e := shopee.AuthPartnerURL("https://portal.amscorp.id/dgs/dashboard"); e == nil {
 				authURL = u
 			}
 		}
@@ -65,6 +67,37 @@ func DgsShopeeTokenStatusHandler() http.HandlerFunc {
 			"age_minutes":  tok.AgeMinutes,
 			"has_refresh":  strings.TrimSpace(tok.RefreshToken) != "",
 			"auth_url":     authURL,
+		}, nil)
+	})
+}
+
+// DgsShopeeAuthCodeHandler — POST /dgs/mp/shopee/auth-code {code, shop_id}
+// Dipanggil portal setelah Shopee redirect ke /dgs/dashboard?code=&shop_id=.
+func DgsShopeeAuthCodeHandler() http.HandlerFunc {
+	return requireDigitalSales(func(w http.ResponseWriter, r *http.Request, _ string) {
+		ctx, cancel := dgsShopeeCtx(r)
+		defer cancel()
+		var body struct {
+			Code   string `json:"code"`
+			ShopID string `json:"shop_id"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			dgsBad(w, "body tidak valid")
+			return
+		}
+		code := strings.TrimSpace(body.Code)
+		shopID, err := strconv.Atoi(strings.TrimSpace(body.ShopID))
+		if code == "" || err != nil || shopID <= 0 {
+			dgsBad(w, "code dan shop_id wajib diisi")
+			return
+		}
+		if err := shopee.ExchangeAuthCode(ctx, database.Instance, code, shopID); err != nil {
+			dgsFail(w, "5022500", err.Error())
+			return
+		}
+		dgsOK(w, map[string]interface{}{
+			"status_auth": "yes",
+			"shop_id":     shopID,
 		}, nil)
 	})
 }

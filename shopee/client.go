@@ -222,6 +222,81 @@ func refreshAccessToken(ctx context.Context, c Config, shopID int, refreshToken 
 	return out.AccessToken, out.RefreshToken, nil
 }
 
+// ExchangeAuthCode menukar code callback otorisasi Shopee (redirect portal) menjadi access & refresh token.
+// Penukaran dilakukan dulu; baru baris callback dicatat dan token disimpan ke baris itu.
+// Jika penukaran gagal, token lama tidak tersentuh.
+func ExchangeAuthCode(ctx context.Context, db *sql.DB, code string, shopID int) error {
+	c := activeCfg()
+	code = strings.TrimSpace(code)
+	if c.PartnerKey == "" {
+		return fmt.Errorf("partner_key Shopee belum diisi")
+	}
+	if code == "" || shopID <= 0 {
+		return fmt.Errorf("code dan shop_id wajib diisi")
+	}
+
+	path := "/api/v2/auth/token/get"
+	ts := time.Now().Unix()
+	base := fmt.Sprintf("%d%s%d", c.PartnerID, path, ts)
+	sg := sign(c.PartnerKey, base)
+	u := fmt.Sprintf("%s%s?partner_id=%d&timestamp=%d&sign=%s", c.Host, path, c.PartnerID, ts, sg)
+	body, _ := json.Marshal(map[string]interface{}{
+		"code":       code,
+		"shop_id":    shopID,
+		"partner_id": c.PartnerID,
+	})
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var out struct {
+		Error        string `json:"error"`
+		Message      string `json:"message"`
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	_ = json.Unmarshal(raw, &out)
+	if out.AccessToken == "" {
+		msg := strings.TrimSpace(out.Message)
+		if msg == "" {
+			msg = strings.TrimSpace(out.Error)
+		}
+		if msg == "" {
+			msg = string(raw)
+		}
+		return fmt.Errorf("tukar code gagal: %s", msg)
+	}
+
+	// Catat callback di SP lama (baris terbaru untuk LoadToken), lalu isi token ke baris tersebut.
+	var jsonResult string
+	rows, err := db.QueryContext(ctx, "xsp_app_shopee_auth_callback_insert",
+		sql.Named("p_code", code),
+		sql.Named("p_shop_id", strconv.Itoa(shopID)),
+		sql.Named("bitparam", sql.Out{Dest: &jsonResult}))
+	if err != nil {
+		return fmt.Errorf("simpan callback gagal: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+	}
+	var res map[string]interface{}
+	if err := json.Unmarshal([]byte(jsonResult), &res); err != nil || fmt.Sprint(res["responseCode"]) != "2002500" {
+		return fmt.Errorf("simpan callback gagal: %s", strings.TrimSpace(jsonResult))
+	}
+
+	if err := saveTokens(ctx, db, out.AccessToken, out.RefreshToken); err != nil {
+		return fmt.Errorf("gagal simpan token: %w", err)
+	}
+	return nil
+}
+
 // GetJSON calls a shop-level GET API and returns parsed JSON map.
 func GetJSON(ctx context.Context, db *sql.DB, apiPath string, query url.Values) (map[string]interface{}, error) {
 	c := activeCfg()
